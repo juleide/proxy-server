@@ -1,0 +1,29 @@
+{
+  "name": "@julei/proxy",
+  "version": "1.0.0",
+  "description": "A simple local server with proxy support, similar to anywhere but with proxy configuration",
+  "main": "index.js",
+  "bin": {
+    "proxy": "./bin/proxy.js"
+  },
+  "scripts": {
+    "start": "node bin/proxy.js",
+    "dev": "node bin/proxy.js -d . -p 8080"
+  },
+  "keywords": [
+    "server",
+    "proxy",
+    "static",
+    "anywhere",
+    "local"
+  ],
+  "author": "julei",
+  "email": "juleide@qq.com",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.18.2",
+    "http-proxy-middleware": "^2.0.6",
+    "chalk": "^4.1.2",
+    "commander": "^11.0.0"
+  }
+}
