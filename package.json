@@ -1,10 +1,10 @@
 {
-  "name": "@julei/proxy",
+  "name": "@juleide/proxy",
   "version": "1.0.0",
   "description": "A simple local server with proxy support, similar to anywhere but with proxy configuration",
   "main": "index.js",
   "bin": {
-    "proxy": "./bin/proxy.js"
+    "proxy": "bin/proxy.js"
   },
   "scripts": {
     "start": "node bin/proxy.js",
@@ -20,6 +20,20 @@
   "author": "julei",
   "email": "juleide@qq.com",
   "license": "MIT",
+  "engines": {
+    "node": ">=12.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/julei/proxy-server.git"
+  },
+  "bugs": {
+    "url": "https://github.com/julei/proxy-server/issues"
+  },
+  "homepage": "https://github.com/julei/proxy-server#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "express": "^4.18.2",
     "http-proxy-middleware": "^2.0.6",
