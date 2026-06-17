@@ -8,6 +8,7 @@ const express = require('express');
 const chalk = require('chalk');
 const { Command } = require('commander');
 const { createProxyMiddleware } = require('http-proxy-middleware');
+const { killPort } = require('./kill-port');
 
 const program = new Command();
 
@@ -18,18 +19,19 @@ program
   .option('-d, --dir <path>', 'Directory to serve (default: current directory)', '.')
   .option('-p, --port <number>', 'Port to listen on (default: 5555)', '5555')
   .option('--proxy-config <path>', 'Path to proxy configuration file', 'proxy.config.js')
-  .option('-o, --open', 'Open browser automatically', false);
+  .option('-o, --open', 'Open browser automatically', false)
+  .option('--https', 'Enable HTTPS with local trusted certificate', false)
+  .option('--spa', 'Enable SPA mode (fallback to index.html)', false)
+  .action(() => { startServer(); });
+
+program
+  .command('kill <port>')
+  .description('Kill process occupying a port')
+  .action(killPort);
 
 program.parse();
 
-const options = program.opts();
-const serveDir = path.resolve(options.dir);
-const initialPort = parseInt(options.port);
-const proxyConfigPath = path.join(serveDir, options.proxyConfig);
-
-const app = express();
-
-function createDefaultProxyConfig() {
+function createDefaultProxyConfig(proxyConfigPath) {
   const defaultConfig = `module.exports = {
   proxies: [
     {
@@ -64,15 +66,15 @@ async function promptUser(question) {
   });
 }
 
-async function loadProxyConfig() {
+async function loadProxyConfig(proxyConfigPath) {
   if (!fs.existsSync(proxyConfigPath)) {
     const answer = await promptUser('[?] 未检测到代理配置文件，是否生成代理配置 y/n: ');
     if (answer === 'y' || answer === 'yes') {
-      createDefaultProxyConfig();
+      createDefaultProxyConfig(proxyConfigPath);
       delete require.cache[require.resolve(proxyConfigPath)];
       try {
         const config = require(proxyConfigPath);
-        return config;  // ✅ 返回完整配置
+        return config;
       } catch (err) {
         console.log(chalk.red(`\n[Error] Failed to load proxy config: ${err.message}`));
         console.log(chalk.yellow('Using empty proxy configuration.\n'));
@@ -85,7 +87,7 @@ async function loadProxyConfig() {
   }
   try {
     const config = require(proxyConfigPath);
-    return config;  // ✅ 返回完整配置
+    return config;
   } catch (err) {
     console.log(chalk.red(`\n[Error] Failed to load proxy config: ${err.message}`));
     console.log(chalk.yellow('Using empty proxy configuration.\n'));
@@ -115,12 +117,15 @@ async function findAvailablePort(startPort, maxPort = 65535) {
 }
 
 async function startServer() {
-  const config = await loadProxyConfig();
+  const options = program.opts();
+  const serveDir = path.resolve(options.dir);
+  const proxyConfigPath = path.join(serveDir, options.proxyConfig);
+  const app = express();
+
+  const config = await loadProxyConfig(proxyConfigPath);
   const proxies = config.proxies || [];
   const serverConfig = config.server || {};
 
-  // ✅ 核心修改：计算端口优先级 (命令行 > 配置文件 > 默认值5555)
-  // 注意：commander 的 options.port 类型是 string (因为定义时用了 '<number>' 和默认值 '5555')
   const cliPort = parseInt(options.port);
   const configPort = serverConfig.port ? parseInt(serverConfig.port) : null;
   const effectiveInitialPort = cliPort || configPort || 5555;
@@ -141,36 +146,54 @@ async function startServer() {
 
   app.use(express.static(serveDir));
 
+  const indexPath = path.join(serveDir, 'index.html');
+  const hasIndexHtml = fs.existsSync(indexPath);
+
+  if (options.spa) {
+    if (hasIndexHtml) {
+      app.use((req, res, next) => {
+        if (path.extname(req.path)) return next();
+        res.sendFile(indexPath);
+      });
+    } else {
+      console.log(chalk.yellow('[!] SPA mode enabled but index.html not found. Running in normal mode.'));
+    }
+  }
+
   app.get('*', (req, res) => {
-    const indexPath = path.join(serveDir, 'index.html');
-    if (fs.existsSync(indexPath)) {
+    if (options.spa && hasIndexHtml) {
+      return res.status(404).send('404 - Not Found');
+    }
+    if (hasIndexHtml) {
       res.sendFile(indexPath);
     } else {
       res.status(404).send('404 - Not Found');
     }
   });
 
-  // ✅ 传入计算好的 effectiveInitialPort，它内部会自动顺延查找可用端口
   const availablePort = await findAvailablePort(effectiveInitialPort);
-  
+
   if (!availablePort) {
     console.log(chalk.red('\n[Error] No available port found in range ' + effectiveInitialPort + '-65535'));
     process.exit(1);
   }
 
-  // ✅ 只有当最终使用的端口和期望的起始端口不同时，才提示占用
   if (availablePort !== effectiveInitialPort) {
     console.log(chalk.yellow(`\n[!] Port ${effectiveInitialPort} is occupied, using port ${availablePort} instead`));
   }
 
-  app.listen(availablePort, () => {
-    const url = `http://localhost:${availablePort}`;
+  const protocol = options.https ? 'https' : 'http';
+
+  function onListen() {
+    const url = `${protocol}://localhost:${availablePort}`;
     console.log('\n' + '='.repeat(50));
     console.log(chalk.bold.green('Server started successfully!'));
     console.log('='.repeat(50));
     console.log(chalk.blue('Serving directory:'), chalk.white(serveDir));
     console.log(chalk.blue('Server URL:'), chalk.white.bold(url));
     console.log(chalk.blue('Proxy rules:'), proxies.length > 0 ? chalk.green(`${proxies.length} configured`) : chalk.yellow('None'));
+    console.log(chalk.blue('HTTPS:'), options.https ? chalk.green('enabled') : chalk.yellow('disabled'));
+    console.log(chalk.blue('SPA mode:'), options.spa ? chalk.green('enabled') : chalk.yellow('disabled'));
     console.log('='.repeat(50) + '\n');
 
     const shouldOpenBrowser = options.open || serverConfig.openBrowser;
@@ -181,7 +204,14 @@ async function startServer() {
                       `xdg-open ${url}`;
       exec(command);
     }
-  });
-}
+  }
 
-startServer();
+  if (options.https) {
+    const https = require('https');
+    const { ensureCertificates } = require('./https');
+    const { key, cert } = ensureCertificates();
+    https.createServer({ key, cert }, app).listen(availablePort, onListen);
+  } else {
+    app.listen(availablePort, onListen);
+  }
+}
